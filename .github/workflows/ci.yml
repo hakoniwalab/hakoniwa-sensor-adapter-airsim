@@ -13,8 +13,8 @@ jobs:
         with:
           repository: hakoniwalab/hakoniwa-sensor-adapter
           path: hakoniwa-sensor-adapter
-      - name: Install Boost headers
-        run: sudo apt-get update && sudo apt-get install -y libboost-dev
+      - name: Install Boost and nlohmann/json headers
+        run: sudo apt-get update && sudo apt-get install -y libboost-dev nlohmann-json3-dev
       - name: Configure
         run: cmake -S hakoniwa-sensor-adapter-airsim -B build -DHAKONIWA_SENSOR_ADAPTER_AIRSIM_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
       - name: Build

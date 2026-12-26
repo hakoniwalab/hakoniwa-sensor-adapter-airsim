@@ -69,6 +69,19 @@ Or set `-DHAKONIWA_SENSOR_ADAPTER_ROOT=/path/to/hakoniwa-sensor-adapter`.
 No Project AirSim runtime, Gazebo, MuJoCo, Unreal, network or background
 thread is required for this PoC.
 
+## Shared library
+
+The build also makes `hakoniwa_airsim_sensors` (`.so` on Linux and macOS), for hosts that open an
+implementation by its name in their configuration instead of linking it
+(`docs/spec/implementation-loader.md` of hakoniwa-sensor-adapter). It has the adapters of the
+implementation `airsim`; the native adapters are not in it. Not tried on Windows.
+
+```json
+{"implementations": {"airsim": "lib/hakoniwa_airsim_sensors.so"}}
+```
+
+The test of this library needs nlohmann/json 3 installed as a CMake package.
+
 ## Configuration and timing
 
 `ImuAdapterSetup::config_path` accepts an individual JSON IMU sensor object
