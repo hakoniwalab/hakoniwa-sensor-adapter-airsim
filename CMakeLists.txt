@@ -77,6 +77,16 @@ if(HAKONIWA_SENSOR_ADAPTER_AIRSIM_NATIVE)
         PUBLIC hakoniwa_sensor_adapter PRIVATE projectairsim_core_sim_subset)
 endif()
 
+# The implementation as a shared library, for hosts that open it by its name "airsim"
+# (docs/spec/implementation-loader.md of hakoniwa-sensor-adapter).
+if(COMMAND hakoniwa_sensor_adapter_add_implementation_library)
+    set_target_properties(hakoniwa_sensor_adapter_airsim PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    hakoniwa_sensor_adapter_add_implementation_library(hakoniwa_airsim_sensors
+        NAME airsim LIBRARIES hakoniwa_sensor_adapter_airsim)
+else()
+    message(STATUS "hakoniwa_airsim_sensors is not built: this hakoniwa-sensor-adapter has no implementation loader")
+endif()
+
 option(HAKONIWA_SENSOR_ADAPTER_AIRSIM_BUILD_TESTS "Build standalone compatibility tests" OFF)
 if(HAKONIWA_SENSOR_ADAPTER_AIRSIM_BUILD_TESTS)
     enable_testing()
@@ -107,6 +117,13 @@ if(HAKONIWA_SENSOR_ADAPTER_AIRSIM_BUILD_TESTS)
     target_compile_definitions(airsim_implementation_test
         PRIVATE HAKO_AIRSIM_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
     add_test(NAME airsim_implementation COMMAND airsim_implementation_test)
+
+    if(TARGET hakoniwa_airsim_sensors AND TARGET hakoniwa_sensor_adapter_loader)
+        add_executable(implementation_library_test test/implementation_library_test.cpp)
+        target_link_libraries(implementation_library_test PRIVATE hakoniwa_sensor_adapter_airsim hakoniwa_sensor_adapter_loader)
+            add_test(NAME implementation_library COMMAND implementation_library_test
+            $<TARGET_FILE:hakoniwa_airsim_sensors> "${CMAKE_CURRENT_SOURCE_DIR}/config/imu-noisy.json")
+    endif()
 
     if(HAKONIWA_SENSOR_ADAPTER_AIRSIM_NATIVE)
         add_executable(projectairsim_native_imu_adapter_test test/projectairsim_native_imu_adapter_test.cpp)
