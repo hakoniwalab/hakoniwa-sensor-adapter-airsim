@@ -284,6 +284,16 @@ public:
 
     SensorStateInfo info() const override { return {"airsim/mag", 1, true, false}; }
 
+    void settings(ISettings& out) const override
+    {
+        state::setting(out, "physics_step_ns", setup_.physics_step_ns);
+        state::setting(out, "period_ns", period_ns_);
+        state::setting(out, "scale_factor", cfg_.scale_factor);
+        state::setting(out, "noise_sigma_g.x", cfg_.noise_sigma_g.x);
+        state::setting(out, "noise_sigma_g.y", cfg_.noise_sigma_g.y);
+        state::setting(out, "noise_sigma_g.z", cfg_.noise_sigma_g.z);
+    }
+
     void state(IStateIo& io) override
     {
         const auto most = clock_state(io, setup_.physics_step_ns, period_ns_, next_ns_);

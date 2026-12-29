@@ -1,9 +1,12 @@
 #include "hakoniwa/sensor_adapter/sensor_adapter_implementation.hpp"
 #include "hakoniwa/sensor_adapter/sensor_state.hpp"
 
+#include <boost/property_tree/json_parser.hpp>
 #include <cstdio>
+#include <fstream>
 #include <cstring>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -284,6 +287,112 @@ void check_seed(Adapter& source, Adapter& changed, Adapter& fresh, Snapshot save
     require(!same(original, other), "new seed did not change noise");
 }
 
+struct Settings final : sa::ISettings {
+    std::map<std::string, std::string> values;
+    void integer(const char* name, std::int64_t value) override { values[name] = std::to_string(value); }
+    void real(const char* name, double value) override
+    {
+        std::ostringstream text;
+        text << std::hexfloat << value;
+        values[name] = text.str();
+    }
+    void text(const char* name, const std::string& value) override { values[name] = value; }
+    void count(const char* name, std::size_t value) override { values[name] = std::to_string(value); }
+};
+
+template<class Factory, class Setup>
+void check_settings(const char* file, Factory create, Setup setup)
+{
+    using boost::property_tree::ptree;
+    ptree def;
+    boost::property_tree::read_json(setup.config_path, def);
+    setup.config_path = std::string(STATE_TEST_DIR) + "/settings-" + file;
+    auto read = [&](const ptree& config) {
+        boost::property_tree::write_json(setup.config_path, config);
+        std::string error;
+        auto sensor = create(setup, error);
+        require(bool(sensor), error);
+        auto before = save(*sensor);
+        Settings out;
+        state_of(*sensor).settings(out);
+        require(save(*sensor).data == before.data, "settings changed state");
+        require(sensor->set_update_period_ns(7 * setup.physics_step_ns, error), error);
+        Settings changed;
+        state_of(*sensor).settings(changed);
+        require(changed.values.at("period_ns") == std::to_string(7 * setup.physics_step_ns), "live period");
+        return out.values;
+    };
+    const auto expected = read(def);
+    require(read(def) == expected, "different instances");
+    setup.random_seed = alternate_seed;
+    setup.vehicle_name = "other";
+    setup.config_path += ".other";
+    auto reordered = def;
+    reordered.reverse();
+    require(read(reordered) == expected, "seed, vehicle, path or order");
+    if (def.get<std::string>("type") == "imu") {
+        def.put("min-sample-time", 0.001);
+        require(read(def) == expected, "written default");
+    }
+    setup.physics_step_ns *= 2;
+    require(read(def) != expected, "physics step");
+    setup.physics_step_ns /= 2;
+
+    // id and type identify the file. Delay and latency accept only zero.
+    // Turn-on biases, the startup draw and the initial GPS filters are state.
+    const auto change = [&](const auto& self, ptree& tree, const std::string& prefix) -> void {
+        for (auto& entry : tree) {
+            const auto key = prefix + entry.first;
+            auto& value = entry.second;
+            if (!value.empty()) {
+                self(self, value, key + ".");
+                continue;
+            }
+            if (key == "id" || key == "type" || key == "startup-delay" || key == "update-latency" ||
+                key == "accelerometer.turn-on-bias" || key == "gyroscope.turn-on-bias" ||
+                key == "noise-bias" || key == "eph-initial" || key == "epv-initial") continue;
+            const auto old = value.data();
+            if (key == "noise-sigma") value.put_value("0.1 0.1 0.1");
+            else if (key == "update-rate-hz" || key == "update-frequency") value.put_value(125);
+            else value.put_value(value.get_value<double>() + 0.01);
+            require(read(def) != expected, "unchanged " + key);
+            value.data() = old;
+        }
+    };
+    change(change, def, "");
+    ptree defaults;
+    if (def.get<std::string>("type") == "gps") {
+        defaults.put("update-rate-hz", 1000);
+        defaults.put("eph-time-constant", 0.9);
+        defaults.put("epv-time-constant", 0.9);
+        defaults.put("eph-final", 0.1);
+        defaults.put("epv-final", 0.1);
+        defaults.put("eph-min-3d", 3);
+        defaults.put("eph-min-2d", 4);
+    } else if (def.get<std::string>("type") == "barometer") {
+        defaults.put("qnh", 1013.25);
+        defaults.put("pressure-factor-tau", 3600);
+        defaults.put("pressure_factor_sigma", 0.0365f / 20.0f);
+        defaults.put("uncorrelated_noise_sigma", 0.027f * 100.0f);
+        defaults.put("update-frequency", 50);
+    } else if (def.get<std::string>("type") == "magnetometer") {
+        defaults.put("scale-factor", 1);
+        defaults.put("noise-sigma", "0.005 0.005 0.005");
+        defaults.put("update-rate-hz", 1000);
+    } else {
+        defaults.put("accelerometer.velocity-random-walk", 0.24 * 9.80665 / 1000.0);
+        defaults.put("accelerometer.tau", 800);
+        defaults.put("accelerometer.bias-stability", 36e-6 * 9.80665);
+        defaults.put("gyroscope.angle-random-walk", 0.3 / 60.0 * 3.14159265358979323846 / 180.0);
+        defaults.put("gyroscope.tau", 500);
+        defaults.put("gyroscope.bias-stability", 4.6 / 3600.0 * 3.14159265358979323846 / 180.0);
+        defaults.put("min-sample-time", 0.001);
+        defaults.put("update-rate-hz", 1000);
+    }
+    const auto implicit = read(ptree{});
+    require(implicit == read(defaults), "written defaults");
+}
+
 template <class Sample, class Truth, class Adapter, class Setup>
 void test(const char* file, sa::SensorAdapterFactory<Adapter, Setup> create, const char* generator)
 {
@@ -294,6 +403,7 @@ void test(const char* file, sa::SensorAdapterFactory<Adapter, Setup> create, con
     setup.vehicle_index = 7;
     setup.has_random_seed = true;
     setup.random_seed = 42;
+    check_settings(file, create, setup);
     auto make = [&] {
         std::string error;
         auto sensor = create(setup, error);

@@ -291,6 +291,19 @@ public:
 
     SensorStateInfo info() const override { return {"airsim/imu", 1, true, false}; }
 
+    void settings(ISettings& out) const override
+    {
+        state::setting(out, "physics_step_ns", setup_.physics_step_ns);
+        state::setting(out, "period_ns", period_ns_);
+        state::setting(out, "acc.random_walk", cfg_.acc.random_walk);
+        state::setting(out, "acc.tau", cfg_.acc.tau);
+        state::setting(out, "acc.bias_stability", cfg_.acc.bias_stability);
+        state::setting(out, "gyro.random_walk", cfg_.gyro.random_walk);
+        state::setting(out, "gyro.tau", cfg_.gyro.tau);
+        state::setting(out, "gyro.bias_stability", cfg_.gyro.bias_stability);
+        state::setting(out, "min_sample_time", cfg_.min_sample_time);
+    }
+
     void state(IStateIo& io) override
     {
         const auto most = clock_state(io, setup_.physics_step_ns, period_ns_, next_time_ns_);

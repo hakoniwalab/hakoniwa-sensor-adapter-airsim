@@ -92,7 +92,9 @@ if(HAKONIWA_SENSOR_ADAPTER_AIRSIM_BUILD_TESTS)
     enable_testing()
     add_executable(sensor_state_test test/sensor_state_test.cpp)
     target_link_libraries(sensor_state_test PRIVATE hakoniwa_sensor_adapter_airsim)
-    target_compile_definitions(sensor_state_test PRIVATE HAKO_AIRSIM_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
+    target_include_directories(sensor_state_test PRIVATE ${Boost_INCLUDE_DIRS})
+    target_compile_definitions(sensor_state_test PRIVATE STATE_TEST_DIR="${CMAKE_CURRENT_BINARY_DIR}"
+        HAKO_AIRSIM_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
     add_test(NAME sensor_state COMMAND sensor_state_test)
 
     add_executable(projectairsim_imu_adapter_test test/projectairsim_imu_adapter_test.cpp)

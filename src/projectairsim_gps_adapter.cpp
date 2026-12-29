@@ -205,6 +205,18 @@ public:
 
     SensorStateInfo info() const override { return {"airsim/gps", 1, false, true}; }
 
+    void settings(ISettings& out) const override
+    {
+        state::setting(out, "physics_step_ns", setup_.physics_step_ns);
+        state::setting(out, "period_ns", period_ns_);
+        state::setting(out, "eph_time_constant", cfg_.eph_time_constant);
+        state::setting(out, "epv_time_constant", cfg_.epv_time_constant);
+        state::setting(out, "eph_final", cfg_.eph_final);
+        state::setting(out, "epv_final", cfg_.epv_final);
+        state::setting(out, "eph_min_3d", cfg_.eph_min_3d);
+        state::setting(out, "eph_min_2d", cfg_.eph_min_2d);
+    }
+
     void state(IStateIo& io) override {
         const auto most = clock_state(io, setup_.physics_step_ns, period_ns_, next_ns_);
         state::value(io, "updated", last_.updated, 1);

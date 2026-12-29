@@ -289,6 +289,16 @@ public:
 
     SensorStateInfo info() const override { return {"airsim/baro", 1, true, false}; }
 
+    void settings(ISettings& out) const override
+    {
+        state::setting(out, "physics_step_ns", setup_.physics_step_ns);
+        state::setting(out, "period_ns", period_ns_);
+        state::setting(out, "qnh_hpa", cfg_.qnh_hpa);
+        state::setting(out, "pressure_factor_tau", cfg_.pressure_factor_tau);
+        state::setting(out, "pressure_factor_sigma", cfg_.pressure_factor_sigma);
+        state::setting(out, "uncorrelated_noise_sigma", cfg_.uncorrelated_noise_sigma);
+    }
+
     void state(IStateIo& io) override
     {
         const auto most = clock_state(io, setup_.physics_step_ns, period_ns_, next_ns_);
