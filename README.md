@@ -82,6 +82,14 @@ implementation `airsim`; the native adapters are not in it. Not tried on Windows
 
 The test of this library needs nlohmann/json 3 installed as a CMake package.
 
+## Saving and restoring
+
+A host can save the sensors of `airsim` with their noise and go on from there later, in another process. The
+measurements are then the same, bit for bit. This works only for the EV3 on Athrill for now, and the form of the
+values can change. The commands are in
+[Snapshots](https://github.com/toppers/athrill/blob/master/docs/snapshot.md) of Athrill, and the interface is in
+`docs/spec/sensor-state.md` of hakoniwa-sensor-adapter. The native adapters cannot be saved.
+
 ## Configuration and timing
 
 `ImuAdapterSetup::config_path` accepts an individual JSON IMU sensor object
