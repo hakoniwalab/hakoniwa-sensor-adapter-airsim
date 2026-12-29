@@ -4,6 +4,7 @@
 // Copyright (c) 2026 Hakoniwa Lab, LLC. MIT License.
 // This is NOT a binary wrapper around Project AirSim's SensorImpl/TopicManager.
 #include "hakoniwa/sensor_adapter/airsim/projectairsim_imu_adapter.hpp"
+#include "airsim_state.hpp"
 
 #include <algorithm>
 #include <array>
@@ -155,12 +156,21 @@ public:
         return {distributions_[0](generators_[0]), distributions_[1](generators_[1]),
                 distributions_[2](generators_[2])};
     }
+    void state(IStateIo& io)
+    {
+        state::random(io, "generator_x", generators_[0]);
+        state::random(io, "generator_y", generators_[1]);
+        state::random(io, "generator_z", generators_[2]);
+        state::random(io, "distribution_x", distributions_[0]);
+        state::random(io, "distribution_y", distributions_[1]);
+        state::random(io, "distribution_z", distributions_[2]);
+    }
 private:
     std::array<std::mt19937, 3> generators_{};
     std::array<std::normal_distribution<double>, 3> distributions_{};
 };
 
-class ProjectAirSimImuAdapter final : public IImuSensorAdapter {
+class ProjectAirSimImuAdapter final : public IImuSensorAdapter, public ISensorState {
 public:
     ProjectAirSimImuAdapter(ImuAdapterSetup setup, Config cfg)
         : setup_(std::move(setup)), cfg_(cfg)
@@ -278,9 +288,42 @@ public:
         const Vector3 acc = frd_to_flu(acc_bias_), gyro = frd_to_flu(gyro_bias_);
         values = {acc.x, acc.y, acc.z, gyro.x, gyro.y, gyro.z};
     }
+
+    SensorStateInfo info() const override { return {"airsim/imu", 1, true, false}; }
+
+    void state(IStateIo& io) override
+    {
+        const auto most = clock_state(io, setup_.physics_step_ns, period_ns_, next_time_ns_);
+        state::value(io, "gyro_updated", last_.gyro.updated, 1);
+        state::value(io, "gyro_time_ns", last_.gyro.sample_time_ns, most);
+        vector_state(io, "gyro_x", "gyro_y", "gyro_z", last_.gyro.value);
+        state::value(io, "gyro_flags", last_.gyro.flags, 0);
+        state::value(io, "accel_updated", last_.accel.updated, 1);
+        state::value(io, "accel_time_ns", last_.accel.sample_time_ns, most);
+        vector_state(io, "accel_x", "accel_y", "accel_z", last_.accel.value);
+        state::value(io, "accel_flags", last_.accel.flags, 0);
+        seed_.state(io);
+        gaussian_.state(io);
+    }
+
+    void noise(IStateIo& io) override
+    {
+        seed_.noise(io);
+        // The walk accumulates directly in the FRD bias, including its initial value.
+        vector_state(io, "accel_drift_x", "accel_drift_y", "accel_drift_z", acc_bias_);
+        vector_state(io, "gyro_drift_x", "gyro_drift_y", "gyro_drift_z", gyro_bias_);
+    }
+
+    void loaded() override
+    {
+        if (seed_.seed != seed_.generator_seed)
+            gaussian_.reset(seed_.reseed(setup_));
+    }
+
 private:
     void reset_state()
     {
+        seed_.reset(setup_);
         gaussian_.reset(setup_);
         period_ns_ = cfg_.period_ns;
         next_time_ns_ = 0;
@@ -294,6 +337,7 @@ private:
     std::uint64_t next_time_ns_{0};
     ImuSample last_{};
     Vector3 acc_bias_{}, gyro_bias_{};  // FRD, as Project AirSim keeps them
+    NoiseSeed seed_{};
     Gaussian3 gaussian_{};
     std::vector<LogColumn> columns_;
 };

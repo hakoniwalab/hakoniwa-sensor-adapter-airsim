@@ -6,6 +6,7 @@
 // https://github.com/iamaisim/ProjectAirSim/blob/main/core_sim/include/core_sim/sensors/noise_model_utils.hpp
 // Upstream is MIT. Copyright (c) 2026 Hakoniwa Lab, LLC. MIT License.
 #include "hakoniwa/sensor_adapter/airsim/projectairsim_mag_adapter.hpp"
+#include "airsim_state.hpp"
 
 #include <array>
 #include <cmath>
@@ -181,12 +182,21 @@ public:
     {
         return {dist_[0](gen_[0]), dist_[1](gen_[1]), dist_[2](gen_[2])};
     }
+    void state(IStateIo& io, const std::string& prefix)
+    {
+        state::random(io, (prefix + "_generator_x").c_str(), gen_[0]);
+        state::random(io, (prefix + "_generator_y").c_str(), gen_[1]);
+        state::random(io, (prefix + "_generator_z").c_str(), gen_[2]);
+        state::random(io, (prefix + "_distribution_x").c_str(), dist_[0]);
+        state::random(io, (prefix + "_distribution_y").c_str(), dist_[1]);
+        state::random(io, (prefix + "_distribution_z").c_str(), dist_[2]);
+    }
 private:
     std::array<std::mt19937,3> gen_{};
     std::array<std::normal_distribution<double>,3> dist_{};
 };
 
-class ProjectAirSimMagAdapter final : public IMagSensorAdapter {
+class ProjectAirSimMagAdapter final : public IMagSensorAdapter, public ISensorState {
 public:
     ProjectAirSimMagAdapter(MagAdapterSetup setup, Config cfg)
         : setup_(std::move(setup)), cfg_(cfg)
@@ -272,15 +282,45 @@ public:
                 white_nt.x,white_nt.y,white_nt.z};
     }
 
+    SensorStateInfo info() const override { return {"airsim/mag", 1, true, false}; }
+
+    void state(IStateIo& io) override
+    {
+        const auto most = clock_state(io, setup_.physics_step_ns, period_ns_, next_ns_);
+        state::value(io, "updated", last_.updated, 1);
+        state::value(io, "sample_time_ns", last_.sample_time_ns, most);
+        vector_state(io, "field_x", "field_y", "field_z", last_.value);
+        state::value(io, "flags", last_.flags, 0);
+        vector_state(io, "startup_bias_g_x", "startup_bias_g_y", "startup_bias_g_z", bias_g_);
+        vector_state(io, "white_noise_nt_x", "white_noise_nt_y", "white_noise_nt_z", white_last_nt_);
+        seed_.state(io);
+        bias_.state(io, "bias");
+        noise_.state(io, "white");
+    }
+
+    void noise(IStateIo& io) override { seed_.noise(io); }
+
+    void loaded() override
+    {
+        if (seed_.seed != seed_.generator_seed)
+            reset_generators(seed_.reseed(setup_));
+    }
+
 private:
-    void reset_state()
+    void reset_generators(const MagAdapterSetup& setup)
     {
         // Native initialization draws constant bias from Gaussian(-b,b),
         // not uniform(-b,b) and not Gaussian(0,b). This unusual choice
         // must be retained for an honest model comparison.
         const Vector3 negative_bias=mul(cfg_.noise_bias_g,-1.0);
-        bias_.reset(setup_,negative_bias,cfg_.noise_bias_g,1u);
-        noise_.reset(setup_,{0,0,0},cfg_.noise_sigma_g,2u);
+        bias_.reset(setup,negative_bias,cfg_.noise_bias_g,1u);
+        noise_.reset(setup,{0,0,0},cfg_.noise_sigma_g,2u);
+    }
+
+    void reset_state()
+    {
+        seed_.reset(setup_);
+        reset_generators(setup_);
         bias_g_=bias_.next();
         white_last_nt_={};
         last_={};
@@ -290,6 +330,7 @@ private:
 
     MagAdapterSetup setup_;
     Config cfg_;
+    NoiseSeed seed_{};
     GaussianVector bias_{};
     GaussianVector noise_{};
     Vector3 bias_g_{};

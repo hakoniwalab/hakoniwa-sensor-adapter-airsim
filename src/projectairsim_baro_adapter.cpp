@@ -9,6 +9,7 @@
 // Upstream license MIT. Copyright (c) 2026 Hakoniwa Lab, LLC. MIT License.
 
 #include "hakoniwa/sensor_adapter/airsim/projectairsim_baro_adapter.hpp"
+#include "airsim_state.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -180,7 +181,7 @@ std::uint32_t seed_for(const BaroAdapterSetup& setup, std::uint32_t stream)
     return static_cast<std::uint32_t>(hash ^ (hash >> 32));
 }
 
-class ProjectAirSimBaroAdapter final : public IBaroSensorAdapter {
+class ProjectAirSimBaroAdapter final : public IBaroSensorAdapter, public ISensorState {
 public:
     ProjectAirSimBaroAdapter(BaroAdapterSetup setup, Config cfg)
         : setup_(std::move(setup)), cfg_(cfg),
@@ -286,13 +287,51 @@ public:
         values = {standard_pressure_last_, pressure_factor_, white_noise_last_, cfg_.qnh_hpa};
     }
 
-private:
-    void reset_state()
+    SensorStateInfo info() const override { return {"airsim/baro", 1, true, false}; }
+
+    void state(IStateIo& io) override
     {
-        markov_rng_.seed(seed_for(setup_, 1u));
-        white_rng_.seed(seed_for(setup_, 2u));
+        const auto most = clock_state(io, setup_.physics_step_ns, period_ns_, next_ns_);
+        state::value(io, "updated", last_.updated, 1);
+        state::value(io, "sample_time_ns", last_.sample_time_ns, most);
+        state::value(io, "pressure_pa", last_.pressure_pa);
+        state::value(io, "temperature_c", last_.temperature_c);
+        state::value(io, "pressure_altitude_m", last_.pressure_altitude_m);
+        state::value(io, "flags", last_.flags, 0);
+        state::value(io, "standard_pressure", standard_pressure_last_);
+        state::value(io, "white_noise", white_noise_last_);
+        seed_.state(io);
+        state::random(io, "markov_generator", markov_rng_);
+        state::random(io, "white_generator", white_rng_);
+        state::random(io, "markov_distribution", markov_dist_);
+        state::random(io, "white_distribution", white_dist_);
+    }
+
+    void noise(IStateIo& io) override
+    {
+        seed_.noise(io);
+        state::value(io, "pressure_factor", pressure_factor_);
+    }
+
+    void loaded() override
+    {
+        if (seed_.seed != seed_.generator_seed)
+            reset_generators(seed_.reseed(setup_));
+    }
+
+private:
+    void reset_generators(const BaroAdapterSetup& setup)
+    {
+        markov_rng_.seed(seed_for(setup, 1u));
+        white_rng_.seed(seed_for(setup, 2u));
         markov_dist_.reset();
         white_dist_.reset();
+    }
+
+    void reset_state()
+    {
+        seed_.reset(setup_);
+        reset_generators(setup_);
         period_ns_ = cfg_.period_ns;
         next_ns_ = 0;
         last_ = {};
@@ -303,6 +342,7 @@ private:
 
     BaroAdapterSetup setup_;
     Config cfg_;
+    NoiseSeed seed_{};
     std::mt19937 markov_rng_{};
     std::mt19937 white_rng_{};
     std::normal_distribution<float> markov_dist_;
