@@ -3,6 +3,7 @@
 // core_sim/include/core_sim/sensors/gps.hpp, core_sim/include/core_sim/first_order_filter.hpp.
 // Original Project AirSim sources MIT; this implementation (c) 2026 Hakoniwa Lab, LLC (MIT).
 #include "hakoniwa/sensor_adapter/airsim/projectairsim_gps_adapter.hpp"
+#include "airsim_state.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -117,11 +118,12 @@ public:
         value_ = static_cast<float>(value_ * alpha + target_ * (1.0 - alpha));
     }
     float value() const { return value_; }
+    void state(IStateIo& io, const char* name) { state::value(io, name, value_); }
 private:
     float tau_, initial_, target_, value_;
 };
 
-class ProjectAirSimGpsAdapter final : public IGpsSensorAdapter {
+class ProjectAirSimGpsAdapter final : public IGpsSensorAdapter, public ISensorState {
 public:
     ProjectAirSimGpsAdapter(GpsAdapterSetup setup, Config cfg)
         : setup_(std::move(setup)), cfg_(cfg),
@@ -200,6 +202,43 @@ public:
     void log_values(std::vector<double>& values) const override {
         values = {static_cast<double>(eph_.value()), static_cast<double>(epv_.value())};
     }
+
+    SensorStateInfo info() const override { return {"airsim/gps", 1, false, true}; }
+
+    void settings(ISettings& out) const override
+    {
+        state::setting(out, "physics_step_ns", setup_.physics_step_ns);
+        state::setting(out, "period_ns", period_ns_);
+        state::setting(out, "eph_time_constant", cfg_.eph_time_constant);
+        state::setting(out, "epv_time_constant", cfg_.epv_time_constant);
+        state::setting(out, "eph_final", cfg_.eph_final);
+        state::setting(out, "epv_final", cfg_.epv_final);
+        state::setting(out, "eph_min_3d", cfg_.eph_min_3d);
+        state::setting(out, "eph_min_2d", cfg_.eph_min_2d);
+    }
+
+    void state(IStateIo& io) override {
+        const auto most = clock_state(io, setup_.physics_step_ns, period_ns_, next_ns_);
+        state::value(io, "updated", last_.updated, 1);
+        state::value(io, "sample_time_ns", last_.sample_time_ns, most);
+        state::value(io, "latitude_deg", last_.position.latitude_deg);
+        state::value(io, "longitude_deg", last_.position.longitude_deg);
+        state::value(io, "altitude_m", last_.position.altitude_m);
+        vector_state(io, "velocity_x", "velocity_y", "velocity_z", last_.velocity_nwu);
+        state::value(io, "ground_speed_mps", last_.ground_speed_mps);
+        state::value(io, "course_deg", last_.course_deg);
+        state::value(io, "course_valid", last_.course_valid, 0);
+        state::value(io, "horizontal_accuracy_m", last_.horizontal_accuracy_m);
+        state::value(io, "vertical_accuracy_m", last_.vertical_accuracy_m);
+        state::value(io, "speed_accuracy_mps", last_.speed_accuracy_mps);
+        state::value(io, "satellites_visible", last_.satellites_visible, 0);
+        const auto fix = state::value(io, "fix_type", last_.fix_type, 3);
+        if (fix == 1) io.refuse("GPS fix type must be 0, 2 or 3");
+        state::value(io, "flags", last_.flags, 0);
+        eph_.state(io, "eph");
+        epv_.state(io, "epv");
+    }
+
 private:
     GpsAdapterSetup setup_;
     Config cfg_;
